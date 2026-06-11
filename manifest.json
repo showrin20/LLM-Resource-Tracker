@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "LLM Resource Tracker (Auto + Manual)",
+  "version": "1.0.0",
+  "description": "Local-only tracker that estimates token, energy, and water usage of LLM interactions on ChatGPT, Claude, and Gemini, plus manual logging for API/local models. No network requests, no telemetry.",
+  "permissions": ["storage"],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chat.openai.com/*",
+        "https://chatgpt.com/*",
+        "https://claude.ai/*",
+        "https://gemini.google.com/*"
+      ],
+      "js": ["storage.js", "content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "LLM Resource Tracker"
+  }
+}

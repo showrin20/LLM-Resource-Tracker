@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>LLM Resource Tracker</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot" aria-hidden="true"></span>
+      <h1>LLM Resource Tracker</h1>
+    </div>
+    <label class="toggle" title="Pause or resume automatic detection on supported sites">
+      <input type="checkbox" id="trackingToggle" checked />
+      <span class="toggle-track"><span class="toggle-thumb"></span></span>
+      <span class="toggle-label" id="trackingLabel">Tracking on</span>
+    </label>
+  </header>
+
+  <!-- ── Summary: ambient water stream + totals ─────────────── -->
+  <section class="summary-wrap" aria-label="Usage summary">
+    <div class="stream-col">
+      <div id="waterStreamMount"></div>
+      <label class="budget" title="Daily reference budget the stream depletes against (visualization scale only — not a limit)">
+        <span id="budgetRemaining">100%</span> of
+        <input type="number" id="budgetInput" min="10" step="10" value="250" /> mL/day
+      </label>
+    </div>
+
+  <div class="summary" aria-label="Usage totals">
+    <div class="stat stat-energy">
+      <span class="stat-label">Energy</span>
+      <span class="stat-value"><span id="totalEnergy">0</span><small> Wh</small></span>
+      <span class="stat-sub">today <span id="todayEnergy">0</span> Wh</span>
+    </div>
+    <div class="stat stat-water">
+      <span class="stat-label">Water</span>
+      <span class="stat-value"><span id="totalWater">0</span><small> mL</small></span>
+      <span class="stat-sub">today <span id="todayWater">0</span> mL</span>
+    </div>
+    <div class="stat stat-count">
+      <span class="stat-label">Interactions</span>
+      <span class="stat-value"><span id="totalCount">0</span></span>
+      <span class="stat-sub">today <span id="todayCount">0</span></span>
+    </div>
+  </div>
+  </section>
+
+  <p class="disclaimer">
+    Estimates only — tokens ≈ chars/4; energy &amp; water use coarse per-model
+    heuristics. Real values vary widely between providers and data centers.
+  </p>
+
+  <!-- ── History table ───────────────────────────────────────── -->
+  <section class="history" aria-label="Recent entries">
+    <div class="section-head">
+      <h2>Last 20 entries</h2>
+      <button id="clearBtn" class="btn btn-danger" title="Delete all entries and reset totals">Clear history</button>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Site</th><th>Model</th><th class="num">Tokens</th>
+            <th class="num">Wh</th><th class="num">mL</th>
+            <th>Time</th><th>Tag</th><th></th>
+          </tr>
+        </thead>
+        <tbody id="entriesBody">
+          <!-- rows injected by popup.js -->
+        </tbody>
+      </table>
+      <p id="emptyState" class="empty hidden">No entries yet. Chat on a supported site or add a manual entry below.</p>
+    </div>
+  </section>
+
+  <!-- ── Manual entry ────────────────────────────────────────── -->
+  <section class="manual" aria-label="Manual entry">
+    <div class="section-head">
+      <h2>Manual entry</h2>
+      <span class="hint">API · Ollama · LM Studio · offline batches</span>
+    </div>
+
+    <form id="manualForm" novalidate>
+      <label class="field">
+        <span>Prompt</span>
+        <textarea id="mPrompt" rows="2" placeholder="Paste or summarize the prompt…"></textarea>
+      </label>
+
+      <label class="field">
+        <span>Response <em>(optional)</em></span>
+        <textarea id="mResponse" rows="2" placeholder="Paste the response, or leave empty and enter tokens below"></textarea>
+      </label>
+
+      <div class="row">
+        <label class="field">
+          <span>Tokens <em>(direct estimate, optional)</em></span>
+          <input type="number" id="mTokens" min="0" step="1" placeholder="e.g. 5000" />
+        </label>
+        <label class="field">
+          <span>Model</span>
+          <select id="mModel">
+            <option value="small">small — 0.2 Wh/1K</option>
+            <option value="medium">medium — 1 Wh/1K</option>
+            <option value="large" selected>large — 3 Wh/1K</option>
+            <option value="custom">custom…</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="row">
+        <label class="field hidden" id="customFactorField">
+          <span>Custom factor (Wh / 1K tokens)</span>
+          <input type="number" id="mFactor" min="0.001" step="0.1" placeholder="e.g. 0.5" />
+        </label>
+        <label class="field">
+          <span>Site / source</span>
+          <input type="text" id="mSite" value="manual" placeholder="manual" />
+        </label>
+        <label class="field">
+          <span>Tag <em>(optional)</em></span>
+          <input type="text" id="mTag" placeholder="OpenAI API, Ollama…" />
+        </label>
+      </div>
+
+      <div class="form-foot">
+        <span id="formMsg" class="form-msg" role="status"></span>
+        <button type="button" id="addEntryBtn" class="btn btn-primary">Add manual entry</button>
+      </div>
+    </form>
+  </section>
+
+  <footer class="foot">
+    Local-only · no network requests · capped at 200 entries (FIFO)
+  </footer>
+
+  <script src="storage.js"></script>
+  <script src="waterStream.js"></script>
+  <script src="manualEntry.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
