@@ -169,6 +169,40 @@ body {
 .stat-water  .stat-value { color: var(--water); }
 .stat-sub { font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
+/* ── Everyday-terms equivalence strip ────────────────────────── */
+
+.equiv {
+  position: relative;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.equiv-line {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font-size: 11px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.equiv-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  flex: none; position: relative; top: -1px;
+}
+.equiv-dot.water { background: var(--water); }
+.equiv-dot.energy { background: var(--energy); }
+.equiv-scope {
+  position: absolute;
+  top: 8px; right: 14px;
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
 .disclaimer {
   padding: 8px 14px;
   font-size: 10.5px;
@@ -273,6 +307,13 @@ textarea:focus, input:focus, select:focus {
   font-size: 10px; color: var(--muted);
   text-align: center;
 }
+.foot .cite {
+  margin-top: 4px;
+  font-size: 9.5px;
+  line-height: 1.5;
+  opacity: 0.85;
+}
+.foot .cite em { font-style: italic; }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }

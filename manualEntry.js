@@ -45,23 +45,32 @@
         const prompt = $("mPrompt").value.trim();
         const response = $("mResponse").value.trim();
         const tokensRaw = $("mTokens").value.trim();
+        const imagesRaw = $("mImages").value.trim();
         const model = modelSelect.value;
         const factorRaw = $("mFactor").value.trim();
         const site = $("mSite").value.trim() || "manual";
         const tag = $("mTag").value.trim();
 
         const tokens = tokensRaw === "" ? null : Number(tokensRaw);
+        const images = imagesRaw === "" ? 0 : Number(imagesRaw);
 
         // ── Validation ────────────────────────────────────────────
-        // Need SOMETHING to estimate from: text (prompt and/or response)
-        // OR a direct numeric token estimate.
+        // Need SOMETHING to estimate from: text (prompt and/or response),
+        // a direct numeric token estimate, OR a generated-image count.
+        // EXCEPTION: "reasoning" entries are valid with nothing at all —
+        // their energy is a flat per-query rate (hidden thinking tokens),
+        // so logging "1 reasoning query" needs no text.
         const hasText = prompt.length > 0 || response.length > 0;
         const hasTokens = Number.isFinite(tokens) && tokens > 0;
-        if (!hasText && !hasTokens) {
-          return fail("Enter prompt/response text, or a token estimate.");
+        const hasImages = Number.isFinite(images) && images > 0;
+        if (!hasText && !hasTokens && !hasImages && model !== "reasoning") {
+          return fail("Enter prompt/response text, a token estimate, or an image count.");
         }
         if (tokensRaw !== "" && !hasTokens) {
           return fail("Token estimate must be a positive number.");
+        }
+        if (imagesRaw !== "" && (!Number.isFinite(images) || images < 0)) {
+          return fail("Image count must be a non-negative number.");
         }
         if (model === "custom") {
           const f = Number(factorRaw);
@@ -79,6 +88,7 @@
           prompt: prompt,
           response: response,
           tokens: hasTokens ? tokens : undefined, // direct override if given
+          images: hasImages ? images : 0,
           tag: tag
         });
 
@@ -89,9 +99,12 @@
         $("mPrompt").value = "";
         $("mResponse").value = "";
         $("mTokens").value = "";
+        $("mImages").value = "";
 
         msg.textContent =
-          `Logged ~${record.tokens} tokens · ${record.energy_wh} Wh · ${record.water_ml} mL`;
+          `Logged ~${record.tokens} tokens` +
+          (record.images ? ` + ${record.images} img` : "") +
+          ` · ${record.energy_wh} Wh · ${record.water_ml} mL`;
         setTimeout(() => { msg.textContent = ""; }, 4000);
 
         if (typeof onSaved === "function") onSaved();

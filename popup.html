@@ -47,9 +47,24 @@
   </div>
   </section>
 
+  <!-- ── Everyday terms (equivalence strip) ──────────────────── -->
+  <section class="equiv" aria-label="Everyday equivalents">
+    <div class="equiv-line">
+      <span class="equiv-dot water" aria-hidden="true"></span>
+      <span id="equivWater">—</span>
+    </div>
+    <div class="equiv-line">
+      <span class="equiv-dot energy" aria-hidden="true"></span>
+      <span id="equivEnergy">—</span>
+    </div>
+    <span class="equiv-scope" id="equivScope">today</span>
+  </section>
+
   <p class="disclaimer">
-    Estimates only — tokens ≈ chars/4; energy &amp; water use coarse per-model
-    heuristics. Real values vary widely between providers and data centers.
+    Estimates only — tokens ≈ chars/4; energy uses Jegham et&nbsp;al.
+    benchmark tiers (0.42–0.8 Wh/1K tokens, 33 Wh/reasoning query, 30 Wh/image);
+    water follows the Li et&nbsp;al. PUE/WUE framework (global averages).
+    Real values vary by provider, region, and season.
   </p>
 
   <!-- ── History table ───────────────────────────────────────── -->
@@ -99,11 +114,16 @@
           <input type="number" id="mTokens" min="0" step="1" placeholder="e.g. 5000" />
         </label>
         <label class="field">
+          <span>Images <em>(generated, optional)</em></span>
+          <input type="number" id="mImages" min="0" step="1" placeholder="0" />
+        </label>
+        <label class="field">
           <span>Model</span>
           <select id="mModel">
-            <option value="small">small — 0.2 Wh/1K</option>
-            <option value="medium">medium — 1 Wh/1K</option>
-            <option value="large" selected>large — 3 Wh/1K</option>
+            <option value="small">small — 0.42 Wh/1K (4o/Flash/Haiku)</option>
+            <option value="medium" selected>medium — 0.5 Wh/1K (default avg)</option>
+            <option value="large">large — 0.8 Wh/1K (Sonnet/70B)</option>
+            <option value="reasoning">reasoning — 33 Wh/query (o1/R1)</option>
             <option value="custom">custom…</option>
           </select>
         </label>
@@ -132,11 +152,20 @@
   </section>
 
   <footer class="foot">
-    Local-only · no network requests · capped at 200 entries (FIFO)
+    <div>Local-only · no network requests · capped at 200 entries (FIFO)</div>
+    <div class="cite">
+      Energy model: Jegham&nbsp;et&nbsp;al., <em>“How Hungry is AI? Benchmarking
+      Energy, Water, and Carbon Footprint of LLM Inference”</em> (per-tier
+      token rates, reasoning &amp; image benchmarks).
+      Water model: Li&nbsp;et&nbsp;al., <em>“Making AI Less Thirsty: Uncovering and
+      Addressing the Secret Water Footprint of AI Models”</em> —
+      water&nbsp;=&nbsp;energy&nbsp;×&nbsp;(WUE<sub>onsite</sub>&nbsp;+&nbsp;PUE&nbsp;×&nbsp;EWIF).
+    </div>
   </footer>
 
   <script src="storage.js"></script>
   <script src="waterStream.js"></script>
+  <script src="equivalents.js"></script>
   <script src="manualEntry.js"></script>
   <script src="popup.js"></script>
 </body>

@@ -18,17 +18,19 @@
  *    and emoji can deviate by 2–3x. Treat token counts as order-of-
  *    magnitude estimates, not billing-grade numbers.
  *
- * 2. ENERGY MODEL — `energy_wh = (tokens / 1000) * model_factor`.
- *    The per-model factors (0.2 / 1 / 3 Wh per 1K tokens) are rough
- *    literature-inspired heuristics. Actual energy per token depends on
- *    GPU generation, batching, data-center PUE, prompt vs. completion
- *    split, and caching — real values vary by an order of magnitude
- *    between providers and even between requests.
+ * 2. ENERGY MODEL — per-tier rates from Jegham et al., "How Hungry is
+ *    AI?" (empirical inference benchmarks): 0.42–0.80 Wh per 1K tokens
+ *    for chat models, flat ~33 Wh/query for reasoning models (hidden
+ *    thinking tokens), ~30 Wh per generated image. These are benchmark
+ *    AVERAGES — actual energy varies with GPU generation, batching,
+ *    caching, and prompt/completion split. Estimates, not measurements.
  *
- * 3. WATER MODEL — `water_ml = energy_wh * 1.8`.
- *    1.8 mL/Wh is a coarse average for evaporative-cooled data centers.
- *    Facilities using air cooling or located in cool climates use far
- *    less water; some use far more. This is illustrative, not measured.
+ * 3. WATER MODEL — Li et al., "Making AI Less Thirsty":
+ *    water = energy × (WUE_onsite + PUE × EWIF), global-average
+ *    coefficients → ~5.57 mL per Wh of server energy. This combines
+ *    on-site cooling water AND off-site electricity-generation water.
+ *    Facilities vary strongly by region, season, and cooling method —
+ *    EU averages run 3–4× lower. Estimates, not measurements.
  * ─────────────────────────────────────────────────────────────────────
  */
 
@@ -45,15 +47,76 @@
 
   const MAX_ENTRIES = 200;           // Hard cap; oldest entries dropped (FIFO).
   const CHARS_PER_TOKEN = 4;         // Heuristic: 1 token ≈ 4 characters.
-  const WATER_ML_PER_WH = 1.8;       // Heuristic: evaporative cooling average.
 
-  // Wh consumed per 1,000 tokens, by model size class.
-  const MODEL_FACTORS = {
-    small: 0.2,
-    medium: 1,
-    large: 3
-    // "custom" uses a user-supplied factor; see resolveModelFactor().
+  /**
+   * WATER MODEL — Li et al., "Making AI Less Thirsty: Uncovering and
+   * Addressing the Secret Water Footprint of AI Models".
+   *
+   *   water = E_server × ( WUE_onsite + PUE × EWIF )
+   *
+   *   • WUE_onsite — water evaporated by the data center's own cooling,
+   *     scales with SERVER energy (L/kWh).
+   *   • EWIF — water consumed generating the electricity itself
+   *     (power-plant cooling etc.), scales with TOTAL facility draw,
+   *     hence the PUE multiplier (L/kWh).
+   *   • PUE — facility overhead multiplier (total / IT energy).
+   *
+   * NOTE: PUE multiplies ONLY the electricity term in the paper's
+   * formulation — on-site cooling water already corresponds to server
+   * heat. (Some secondary sources multiply both terms; that overstates.)
+   *
+   * Values are GLOBAL AVERAGES; the paper shows strong regional and
+   * seasonal variation (e.g. EU facilities ≈ 3–4× less water). Presets
+   * below; switch by changing WATER_REGION.
+   */
+  const WATER_REGION_PRESETS = {
+    global: { PUE: 1.20, WUE_ONSITE: 1.80, EWIF: 3.14 },
+    us:     { PUE: 1.18, WUE_ONSITE: 1.92, EWIF: 3.50 },
+    eu:     { PUE: 1.15, WUE_ONSITE: 0.55, EWIF: 1.20 }
   };
+  const WATER_REGION = "global";
+  const _w = WATER_REGION_PRESETS[WATER_REGION];
+  // L/kWh ≡ mL/Wh, so this coefficient applies directly to energy_wh.
+  // global: 1.80 + 1.20 × 3.14 = 5.568 mL per Wh of server energy.
+  const WATER_ML_PER_WH = _w.WUE_ONSITE + _w.PUE * _w.EWIF;
+
+  /**
+   * IMAGE GENERATION — flat per-image energy cost.
+   * Diffusion models have no "tokens"; cost scales with resolution,
+   * sampling steps, and model size — none of which are visible from a
+   * chat UI. Empirical benchmarks (Jegham et al., "How Hungry is AI?")
+   * place a single high-quality image at ~12–50 Wh; we use a 30 Wh
+   * midpoint. Heuristic, not measured.
+   */
+  const ENERGY_WH_PER_IMAGE = 30;
+
+  /**
+   * ENERGY MODEL — Jegham et al., "How Hungry is AI? Benchmarking Energy,
+   * Water, and Carbon Footprint of LLM Inference" (empirical benchmarks
+   * across ~30 state-of-the-art models).
+   *
+   * Per-1K-token rates by tier:
+   *   small  → 0.42 Wh/1K — efficient tier (GPT-4o, Gemini Flash,
+   *            Claude Haiku, "mini" variants)
+   *   medium → 0.50 Wh/1K — default average for unknown models
+   *   large  → 0.80 Wh/1K — heavy tier (Claude Sonnet/Opus, Llama-3-70B,
+   *            Gemini Pro class)
+   *   custom → user-defined Wh/1K
+   *
+   * REASONING MODELS (o1/o3, DeepSeek-R1, "extended thinking" modes) are
+   * special-cased: they burn thousands of HIDDEN thinking tokens before
+   * any text reaches the screen, so visible-token math badly undercounts.
+   * Per Jegham et al. they average ~33 Wh PER QUERY regardless of visible
+   * output length — modeled as a flat per-query rate, not per-token.
+   */
+  const MODEL_FACTORS = {
+    small: 0.42,
+    medium: 0.50,
+    large: 0.80
+    // "custom" uses a user-supplied factor; see resolveModelFactor().
+    // "reasoning" bypasses per-token math entirely; see below.
+  };
+  const ENERGY_WH_PER_REASONING_QUERY = 33;
 
   // ── Small promise helpers around chrome.storage.local ──────────────
 
@@ -109,7 +172,7 @@
       const f = Number(customFactor);
       return Number.isFinite(f) && f > 0 ? f : MODEL_FACTORS.medium; // safe fallback
     }
-    return MODEL_FACTORS[model] !== undefined ? MODEL_FACTORS[model] : MODEL_FACTORS.large;
+    return MODEL_FACTORS[model] !== undefined ? MODEL_FACTORS[model] : MODEL_FACTORS.medium;
   }
 
   /** Energy heuristic — see disclaimer #2. */
@@ -117,7 +180,7 @@
     return (tokens / 1000) * modelFactor;
   }
 
-  /** Water heuristic — see disclaimer #3. */
+  /** Water — Li et al. framework; see WATER MODEL block above. */
   function estimateWaterMl(energyWh) {
     return energyWh * WATER_ML_PER_WH;
   }
@@ -140,11 +203,17 @@
     try {
       const e = entry || {};
 
-      const model = ["small", "medium", "large", "custom"].includes(e.model)
+      const model = ["small", "medium", "large", "custom", "reasoning"].includes(e.model)
         ? e.model
-        : "large";
+        : "medium"; // unknown → benchmark default average tier
 
-      const modelFactor = resolveModelFactor(model, e.model_factor);
+      // For "reasoning", model_factor records the FLAT Wh/QUERY rate
+      // (33), not Wh/1K-tokens — semantics differ by design since
+      // hidden thinking tokens make visible-token math meaningless.
+      const modelFactor =
+        model === "reasoning"
+          ? ENERGY_WH_PER_REASONING_QUERY
+          : resolveModelFactor(model, e.model_factor);
 
       // Manual entries may supply a direct numeric token estimate
       // (e.g. user only knows "about 5,000 tokens" from an API dashboard).
@@ -152,7 +221,20 @@
         ? Math.round(Number(e.tokens))
         : estimateTokens(e.prompt, e.response);
 
-      const energyWh = estimateEnergyWh(tokens, modelFactor);
+      // Generated images detected in the response (or manually entered).
+      // Each adds a FLAT energy cost on top of token-based energy,
+      // because diffusion cost doesn't scale with text length.
+      const images = Number.isFinite(Number(e.images)) && Number(e.images) > 0
+        ? Math.round(Number(e.images))
+        : 0;
+
+      // Reasoning queries: flat per-query energy (visible tokens are
+      // still RECORDED for reference, but don't drive the estimate).
+      const textEnergyWh =
+        model === "reasoning"
+          ? ENERGY_WH_PER_REASONING_QUERY
+          : estimateEnergyWh(tokens, modelFactor);
+      const energyWh = textEnergyWh + images * ENERGY_WH_PER_IMAGE;
       const waterMl = estimateWaterMl(energyWh);
 
       // Normalized record matching the documented event schema.
@@ -162,6 +244,14 @@
         source_type: e.source_type === "auto" ? "auto" : "manual",
         model: model,
         model_factor: modelFactor,
+        // Exact model name when detectable from the page's model picker
+        // (e.g. "GPT-4o", "Claude Sonnet"). Best-effort; may be "".
+        model_name: typeof e.model_name === "string" ? e.model_name.trim() : "",
+        // "image" when the interaction produced generated images,
+        // otherwise "text". Mixed responses count as "image" since the
+        // image cost dominates the estimate.
+        request_type: images > 0 ? "image" : "text",
+        images: images,
         // Truncate stored text so 200 entries can't blow past storage
         // quota (chrome.storage.local default ~10 MB). Estimation already
         // happened on full lengths above, so accuracy is unaffected.
@@ -281,6 +371,11 @@
   global.LLMTrackerStorage = {
     MODEL_FACTORS,
     MAX_ENTRIES,
+    ENERGY_WH_PER_IMAGE,
+    ENERGY_WH_PER_REASONING_QUERY,
+    WATER_ML_PER_WH,
+    WATER_REGION_PRESETS,
+    WATER_REGION,
     estimateTokens,
     resolveModelFactor,
     estimateEnergyWh,

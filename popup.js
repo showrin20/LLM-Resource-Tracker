@@ -64,13 +64,16 @@
     // Intensity tracks today's activity: a quiet day flows gently, a
     // busy day flows faster. 10 interactions ≈ baseline 1×, capped at 2×.
     const intensity = Math.min(2, Math.max(0.35, 0.35 + todayCount * 0.065));
+    // Secondary tooltip metric: the ON-SITE cooling share of the total
+    // (Li et al.: WUE_onsite / (WUE_onsite + PUE × EWIF) of total water).
+    const W = window.LLMTrackerStorage;
+    const preset = W.WATER_REGION_PRESETS[W.WATER_REGION];
+    const onsiteShare = preset.WUE_ONSITE / W.WATER_ML_PER_WH;
     stream.update({
       level,
       intensity,
       usedMl: todayMl,
-      // Cooling equivalent mirrors the storage.js heuristic chain:
-      // it's the same estimated mL expressed in litres — illustrative.
-      coolingL: todayMl / 1000
+      coolingL: (todayMl * onsiteShare) / 1000 // datacenter cooling portion, litres
     });
     $("budgetRemaining").textContent = level.toFixed(0) + "%";
   }
@@ -139,6 +142,19 @@
     // Drive the ambient stream from today's estimated water use.
     updateStream(tW, tC);
 
+    // Everyday-terms strip: translate today's usage into familiar
+    // physical references. If today is empty, fall back to all-time
+    // totals so the strip is never blank for returning users.
+    const EQ = window.LLMTrackerEquivalents;
+    if (EQ) {
+      const useToday = tW > 0 || tE > 0;
+      const w = useToday ? tW : totals.water_ml;
+      const e = useToday ? tE : totals.energy_wh;
+      $("equivWater").textContent = EQ.describeWater(w) || "no water use logged yet";
+      $("equivEnergy").textContent = EQ.describeEnergy(e) || "no energy use logged yet";
+      $("equivScope").textContent = useToday ? "today" : "all time";
+    }
+
     // Toggle state
     const toggle = $("trackingToggle");
     toggle.checked = trackingEnabled;
@@ -163,11 +179,22 @@
       const badge = document.createElement("span");
       badge.className = "badge" + (en.source_type === "auto" ? " auto" : "");
       badge.textContent = en.model + (en.source_type === "auto" ? " · auto" : "");
-      badge.title = `factor ${en.model_factor} Wh/1K tokens · ${en.source_type}`;
+      badge.title =
+        (en.model_name ? en.model_name + " · " : "") +
+        (en.model === "reasoning"
+          ? `flat ${en.model_factor} Wh/query (hidden thinking tokens)`
+          : `factor ${en.model_factor} Wh/1K tokens`) +
+        ` · ${en.source_type}` +
+        (en.images ? ` · ${en.images} generated image(s) @ ${Store.ENERGY_WH_PER_IMAGE} Wh each` : "");
       modelTd.appendChild(badge);
       tr.appendChild(modelTd);
 
-      tr.appendChild(cell(String(en.tokens ?? 0), "num"));
+      // Tokens cell also flags image generations — their flat cost
+      // dominates the entry, so it shouldn't read as "token usage".
+      tr.appendChild(cell(
+        String(en.tokens ?? 0) + (en.images ? ` +${en.images}🖼` : ""),
+        "num"
+      ));
       tr.appendChild(cell(fmt(en.energy_wh), "num energy"));
       tr.appendChild(cell(fmt(en.water_ml), "num water"));
       tr.appendChild(cell(fmtTime(en.timestamp), "time"));

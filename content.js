@@ -94,6 +94,11 @@
         '.font-claude-message',          // legacy class, kept as fallback
         '.font-claude-response'
       ],
+      // Claude's model picker button shows the active model name.
+      modelNameSelectors: [
+        '[data-testid="model-selector-dropdown"]',
+        'button[aria-haspopup="menu"] .whitespace-nowrap'
+      ],
       chatContainerSelectors: ['main', 'body']
     },
     "gemini.google.com": {
@@ -114,6 +119,12 @@
         'message-content',
         '.model-response-text',
         'model-response'
+      ],
+      // Gemini's mode switcher shows e.g. "2.5 Flash" / "2.5 Pro".
+      modelNameSelectors: [
+        'bard-mode-switcher button',
+        '[data-test-id="bard-mode-menu-button"]',
+        '.current-mode-title'
       ],
       chatContainerSelectors: ['main', 'body']
     }
@@ -137,6 +148,11 @@
       assistantMessageSelectors: [
         '[data-message-author-role="assistant"]',
         '.markdown.prose'
+      ],
+      // ChatGPT's model switcher button text, e.g. "ChatGPT 4o".
+      modelNameSelectors: [
+        'button[data-testid="model-switcher-dropdown-button"]',
+        '[data-testid="model-switcher-dropdown-button"] span'
       ],
       chatContainerSelectors: ['main', 'body']
     };
@@ -319,10 +335,86 @@
     timeoutTimer = null;
   }
 
-  function getLastAssistantText() {
+  function getLastAssistantNode() {
     const nodes = safeQueryAll(config.assistantMessageSelectors);
-    if (!nodes.length) return "";
-    return extractText(nodes[nodes.length - 1]);
+    return nodes.length ? nodes[nodes.length - 1] : null;
+  }
+
+  /**
+   * Best-effort model name from the page's model picker button
+   * (e.g. "GPT-4o", "Claude Sonnet", "2.5 Flash"). Returns "" if the
+   * picker can't be found — never blocks logging.
+   */
+  function detectModelName() {
+    const el = safeQuery(config.modelNameSelectors || []);
+    const raw = extractText(el);
+    // Picker buttons sometimes include extra text; keep it short.
+    return raw ? raw.split("\n")[0].slice(0, 60) : "";
+  }
+
+  /**
+   * Maps a detected model NAME to our energy tier (Jegham et al.
+   * benchmark classes — see storage.js ENERGY MODEL block):
+   *
+   *   reasoning — o1/o3, DeepSeek-R1, "thinking/extended" modes.
+   *               Flat 33 Wh/query: these burn thousands of hidden
+   *               thinking tokens, so visible-token math undercounts.
+   *   small     — efficient tier (0.42 Wh/1K): 4o, Flash, Haiku, minis.
+   *   large     — heavy tier (0.80 Wh/1K): Sonnet, Opus, Pro/Ultra, 70B+.
+   *   medium    — benchmark default average (0.50 Wh/1K) when the name
+   *               is unknown or undetectable.
+   */
+  function classifyModelName(name) {
+    const n = (name || "").toLowerCase();
+    if (!n) return "medium";
+    // Reasoning first — "o1-mini" must classify as reasoning, not mini.
+    if (/\bo[134]\b|o[134]-|deepseek-?r1|\br1\b|reason|think|extended/.test(n)) return "reasoning";
+    if (/mini|flash|haiku|nano|lite|tiny|instant|4o/.test(n)) return "small";
+    if (/sonnet|opus|ultra|\bpro\b|70b|405b|gpt-4(?!o)|gpt-5/.test(n)) return "large";
+    return "medium";
+  }
+
+  /**
+   * Counts GENERATED images inside an assistant message.
+   *
+   * WHY DOM COUNTING (not network interception): in Manifest V3,
+   * chrome.webRequest / declarativeNetRequest can see request METADATA
+   * only — response bodies are not readable, so the backend JSON (model
+   * name, server token counts, image flags) is inaccessible from those
+   * APIs. Reading bodies would require injecting a MAIN-world script
+   * that monkey-patches window.fetch, which is far more brittle and
+   * widens the extension's privacy surface. DOM counting keeps the
+   * existing read-only architecture.
+   *
+   * FILTERING: chat UIs are full of <img> elements that are NOT
+   * generated content (avatars, icons, uploaded-file thumbnails). We
+   * filter by rendered size (generated images are large) and skip
+   * obvious icon sources. Imperfect — counts may occasionally miss or
+   * over-count; per-image cost is a heuristic anyway.
+   */
+  function countGeneratedImages(node) {
+    try {
+      if (!node) return 0;
+      const imgs = node.querySelectorAll("img");
+      let count = 0;
+      for (const img of imgs) {
+        try {
+          // naturalWidth is 0 while an image is still downloading (the
+          // stream-quiet window can fire before pixels arrive), so fall
+          // back to the layout box the UI reserved for it.
+          const rect = img.getBoundingClientRect();
+          const w = img.naturalWidth || rect.width || img.width || 0;
+          const h = img.naturalHeight || rect.height || img.height || 0;
+          const src = img.currentSrc || img.src || "";
+          if (w < 200 || h < 200) continue;            // avatars / icons / emoji
+          if (src.startsWith("data:image/svg")) continue; // inline UI art
+          count++;
+        } catch (_) { /* detached img — skip */ }
+      }
+      return count;
+    } catch (_) {
+      return 0;
+    }
   }
 
   function finalizeResponse() {
@@ -333,7 +425,10 @@
       const prompt = pendingPrompt;
       pendingPrompt = null;
 
-      const response = getLastAssistantText();
+      const node = getLastAssistantNode();
+      const response = extractText(node);
+      const images = countGeneratedImages(node);
+      const modelName = detectModelName();
 
       // Dedup safety net: same prompt finalized twice within a minute
       // (e.g. observer restarted by a stray click) is dropped.
@@ -344,16 +439,23 @@
       Store.addLogEntry({
         site: config.siteLabel,
         source_type: "auto",
-        model: config.model, // domain → size-class mapping (all three are "large")
+        // Size class refined by the detected model name when available
+        // (e.g. "4o mini" → medium factor instead of large).
+        model: classifyModelName(modelName),
+        model_name: modelName,
         prompt: prompt,
-        response: response
+        response: response,
+        images: images
         // tokens / energy / water are derived inside addLogEntry —
-        // single source of truth for all estimation math.
+        // single source of truth for all estimation math. Image energy
+        // is a flat per-image cost added there (diffusion cost doesn't
+        // scale with text length).
       }).then((rec) => {
         if (rec) {
           console.debug(
-            `[LLM Tracker] logged ~${rec.tokens} tokens, ` +
-            `~${rec.energy_wh} Wh, ~${rec.water_ml} mL (heuristic estimates)`
+            `[LLM Tracker] logged ~${rec.tokens} tokens` +
+            (rec.images ? ` + ${rec.images} image(s)` : "") +
+            `, ~${rec.energy_wh} Wh, ~${rec.water_ml} mL (heuristic estimates)`
           );
         }
       });
